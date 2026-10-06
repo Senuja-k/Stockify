@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { supabase } from '@/lib/supabase';
+import { getLimitReachedMessage, getPlanLimits, normalizePlanKey } from '@/lib/planLimits';
 
 /**
  * Widget shape:
@@ -65,6 +66,27 @@ export const useAnalyticsWidgetsStore = create((set, get) => ({
   addWidget: async (organizationId, widget) => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) throw new Error('Not authenticated');
+
+    const { data: planData } = await supabase
+      .from('app_plan_subscriptions')
+      .select('plan_key')
+      .eq('organization_id', organizationId)
+      .in('status', ['active', 'trialing'])
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const planKey = normalizePlanKey(planData?.plan_key);
+    const limit = getPlanLimits(planKey).maxAnalyticsWidgetsPerOrganization;
+    const { count, error: countError } = await supabase
+      .from('analytics_widgets')
+      .select('id', { count: 'exact', head: true })
+      .eq('organization_id', organizationId);
+
+    if (countError) throw countError;
+    if (limit !== null && (count || 0) >= limit) {
+      throw new Error(getLimitReachedMessage(planKey, 'analytics widgets', limit));
+    }
 
     const position = get().widgets.length;
     const { data, error } = await supabase

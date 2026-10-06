@@ -14,7 +14,9 @@ import {
 import { useOrganization } from '@/stores/organizationStore';
 import { useAuth } from '@/stores/authStore.jsx';
 import { toast } from '@/hooks/use-toast';
-import { Users, Plus, Trash2, Shield, User, AlertTriangle } from 'lucide-react';
+import { Users, Plus, Trash2, Shield, User, AlertTriangle, CreditCard, ExternalLink, RefreshCw } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { getPlanLimits } from '@/lib/planLimits';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -50,6 +52,7 @@ export function Organizations() {
   const [isCreatingOrg, setIsCreatingOrg] = useState(false);
   const [isAddingMember, setIsAddingMember] = useState(false);
   const [isDeletingOrg, setIsDeletingOrg] = useState(false);
+  const [billing, setBilling] = useState({ isLoading: false, isStarting: false, planKey: 'free', status: 'inactive', lastVerifiedAt: null });
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -85,6 +88,94 @@ export function Organizations() {
   );
 
   const isAdmin = activeOrg?.role === 'admin';
+
+  const currentPlan = getPlanLimits(billing.planKey);
+
+  const loadBilling = async () => {
+    if (!activeOrganizationId) return;
+    setBilling((state) => ({ ...state, isLoading: true }));
+    try {
+      const { data, error } = await supabase
+        .from('app_plan_subscriptions')
+        .select('plan_key, status, last_verified_at')
+        .eq('organization_id', activeOrganizationId)
+        .maybeSingle();
+
+      if (error && error.code !== 'PGRST116') throw error;
+
+      setBilling((state) => ({
+        ...state,
+        planKey: data?.plan_key || 'free',
+        status: data?.status || 'inactive',
+        lastVerifiedAt: data?.last_verified_at || null,
+        isLoading: false,
+      }));
+    } catch (error) {
+      setBilling((state) => ({ ...state, isLoading: false }));
+      toast({
+        title: 'Failed to load billing',
+        description: error instanceof Error ? error.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  useEffect(() => {
+    loadBilling();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeOrganizationId]);
+
+  const handleSyncBilling = async () => {
+    if (!activeOrganizationId) return;
+    setBilling((state) => ({ ...state, isLoading: true }));
+    try {
+      const { data, error } = await supabase.functions.invoke('sync-shopify-subscription', {
+        body: { organizationId: activeOrganizationId },
+      });
+
+      if (error) throw error;
+      if (data?.error) throw new Error(data.message || data.error);
+
+      setBilling((state) => ({
+        ...state,
+        planKey: data?.planKey || 'free',
+        status: data?.status || 'inactive',
+        lastVerifiedAt: data?.lastVerifiedAt || new Date().toISOString(),
+        isLoading: false,
+      }));
+      toast({ title: 'Billing verified', description: 'Your organization plan has been refreshed.' });
+    } catch (error) {
+      setBilling((state) => ({ ...state, isLoading: false }));
+      toast({
+        title: 'Billing verification failed',
+        description: error instanceof Error ? error.message : 'Your existing access was preserved.',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  const handleUpgrade = async () => {
+    if (!activeOrganizationId) return;
+    setBilling((state) => ({ ...state, isStarting: true }));
+    try {
+      const { data, error } = await supabase.functions.invoke('start-shopify-subscription', {
+        body: { organizationId: activeOrganizationId },
+      });
+
+      if (error) throw error;
+      if (data?.error) throw new Error(data.message || data.error);
+      if (!data?.pricingUrl) throw new Error('Shopify pricing URL was not returned.');
+
+      window.location.href = data.pricingUrl;
+    } catch (error) {
+      setBilling((state) => ({ ...state, isStarting: false }));
+      toast({
+        title: 'Could not open Shopify pricing',
+        description: error instanceof Error ? error.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    }
+  };
 
   const handleCreateOrganization = async () => {
     if (!newOrgName.trim()) {
@@ -290,6 +381,49 @@ export function Organizations() {
                   </AlertDialog>
                 </div>
               </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <CreditCard className="h-5 w-5" />
+              Billing
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {!activeOrganizationId ? (
+              <p className="text-sm text-muted-foreground">Select an organization to manage billing.</p>
+            ) : (
+              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">
+                    Current plan: <span className="capitalize">{currentPlan.name}</span>
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    {currentPlan.priceLabel} • Status: {billing.status || 'inactive'}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Last verified: {billing.lastVerifiedAt ? new Date(billing.lastVerifiedAt).toLocaleString() : 'Never'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" size="sm" onClick={handleSyncBilling} disabled={billing.isLoading}>
+                    <RefreshCw className={`h-4 w-4 mr-2 ${billing.isLoading ? 'animate-spin' : ''}`} />
+                    Verify
+                  </Button>
+                  {isAdmin && (
+                    <Button size="sm" onClick={handleUpgrade} disabled={billing.isStarting}>
+                      <ExternalLink className="h-4 w-4 mr-2" />
+                      {billing.isStarting ? 'Opening...' : 'Upgrade'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+            {activeOrganizationId && !isAdmin && (
+              <p className="text-xs text-muted-foreground">Only organization admins can change billing.</p>
             )}
           </CardContent>
         </Card>

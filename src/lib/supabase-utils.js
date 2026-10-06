@@ -1,6 +1,111 @@
 import { supabase, supabasePublic, ensureValidSession } from './supabase';
+import { getLimitReachedMessage, getPlanLimits, normalizePlanKey } from './planLimits';
 
 // ============= STORES =============
+
+async function getActivePlanKeyForUser(userId) {
+  const { data, error } = await supabase
+    .from('app_plan_subscriptions')
+    .select('plan_key')
+    .eq('user_id', userId)
+    .in('status', ['active', 'trialing'])
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error && error.code !== 'PGRST116') {
+    console.warn('[getActivePlanKeyForUser] Falling back to free plan:', error);
+  }
+
+  return normalizePlanKey(data?.plan_key);
+}
+
+async function getPlanKeyForOrganization(organizationId, fallbackUserId) {
+  const { data, error } = await supabase
+    .from('app_plan_subscriptions')
+    .select('plan_key')
+    .eq('organization_id', organizationId)
+    .in('status', ['active', 'trialing'])
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error && error.code !== 'PGRST116') {
+    console.warn('[getPlanKeyForOrganization] Falling back to current user plan:', error);
+    return getActivePlanKeyForUser(fallbackUserId);
+  }
+
+  return normalizePlanKey(data?.plan_key);
+}
+
+async function countRows(table, filters) {
+  let query = supabase
+    .from(table)
+    .select('id', { count: 'exact', head: true });
+
+  for (const [column, value] of Object.entries(filters)) {
+    query = query.eq(column, value);
+  }
+
+  const { count, error } = await query;
+  if (error) throw error;
+  return count || 0;
+}
+
+function assertUnderLimit(planKey, limitKey, currentCount, label) {
+  const limits = getPlanLimits(planKey);
+  const limit = limits[limitKey];
+  if (limit !== null && currentCount >= limit) {
+    throw new Error(getLimitReachedMessage(planKey, label, limit));
+  }
+}
+
+async function assertCanCreateOrganization(userId) {
+  const planKey = await getActivePlanKeyForUser(userId);
+  const currentCount = await countRows('organizations', { created_by: userId });
+  assertUnderLimit(planKey, 'maxOrganizations', currentCount, 'organizations');
+}
+
+async function assertCanAddMember(userId, organizationId) {
+  const planKey = await getPlanKeyForOrganization(organizationId, userId);
+  const currentCount = await countRows('organization_members', { organization_id: organizationId });
+  assertUnderLimit(planKey, 'maxUsersPerOrganization', currentCount, 'users per organization');
+}
+
+async function assertCanAddStore(userId, organizationId, storeId) {
+  const existingStoreCount = storeId
+    ? await countRows('stores', { id: storeId, organization_id: organizationId })
+    : 0;
+  if (existingStoreCount > 0) return;
+
+  const planKey = await getPlanKeyForOrganization(organizationId, userId);
+  const currentCount = await countRows('stores', { organization_id: organizationId });
+  assertUnderLimit(planKey, 'maxStoresPerOrganization', currentCount, 'connected stores');
+}
+
+async function assertCanSaveReport(userId, organizationId, report) {
+  const existingReportCount = report.id
+    ? await countRows('reports', { id: report.id, organization_id: organizationId })
+    : 0;
+
+  const planKey = await getPlanKeyForOrganization(organizationId, userId);
+  const limits = getPlanLimits(planKey);
+
+  if (report.storeId === 'all-stores' && !limits.allStoresReports) {
+    throw new Error(`${limits.name} plan does not include All Stores reports. Upgrade your plan to create multi-store reports.`);
+  }
+
+  if (existingReportCount > 0) return;
+
+  const currentCount = await countRows('reports', { organization_id: organizationId });
+  assertUnderLimit(planKey, 'maxCustomReportsPerOrganization', currentCount, 'custom reports');
+}
+
+async function assertCanAddCustomColumn(userId, organizationId) {
+  const planKey = await getPlanKeyForOrganization(organizationId, userId);
+  const currentCount = await countRows('custom_columns', { organization_id: organizationId });
+  assertUnderLimit(planKey, 'maxCustomColumnsPerOrganization', currentCount, 'custom columns');
+}
 
 export async function saveStore(userId, organizationId, store) {
   try {
@@ -18,6 +123,8 @@ export async function saveStore(userId, organizationId, store) {
       admin_token: store.adminToken || store.admin_token,
       // Don't include createdAt - let the database handle it
     };
+
+    await assertCanAddStore(userId, organizationId, store.id);
 
     const { error } = await supabase
       .from('stores')
@@ -187,6 +294,8 @@ export async function deleteStoreFromSupabase(userId, organizationId, storeId) {
 
 export async function saveReport(userId, organizationId, report) {
   try {
+    await assertCanSaveReport(userId, organizationId, report);
+
     // Map camelCase to snake_case for database
     // codeStatOrder has no dedicated column — embed it inside the filters JSONB
     const { createdAt, updatedAt, selectedColumns, filterConfig, shareLink, storeId, storeName, organizationId: _orgId, codeStatOrder, customCode, customColumnDefs, ...reportData } = report;
@@ -417,6 +526,8 @@ export async function getOrganizationsForUser(userId) {
 }
 
 export async function createOrganizationForUser(userId, name) {
+  await assertCanCreateOrganization(userId);
+
   const { data, error } = await supabase
     .from('organizations')
     .insert({ name, created_by: userId })
@@ -524,6 +635,12 @@ export async function addOrganizationMemberByEmail(
   email,
   role
 ) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const currentUserId = session?.user?.id;
+  if (!currentUserId) throw new Error('User not authenticated');
+
+  await assertCanAddMember(currentUserId, organizationId);
+
   const { data, error: profileError } = await supabase
     .from('profiles')
     .select('id, email')
@@ -605,6 +722,8 @@ export async function getCustomColumns(userId, organizationId) {
 }
 
 export async function saveCustomColumn(userId, organizationId, { name, formula, position }) {
+  await assertCanAddCustomColumn(userId, organizationId);
+
   const { data, error } = await supabase
     .from('custom_columns')
     .insert({

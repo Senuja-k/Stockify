@@ -18,6 +18,7 @@ import ProductCountDiagnostics from "./pages/ProductCountDiagnostics";
 import ShopifyCallback from "./pages/ShopifyCallback";
 import { Organizations } from "./pages/Organizations";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
+import { BillingReturn } from "./pages/BillingReturn";
 import { ensureValidSession, startSessionKeepAlive } from "./lib/supabase";
 
 const queryClient = new QueryClient();
@@ -105,6 +106,14 @@ const App = () => {
                 element={
                   <ProtectedRoute>
                     <Organizations />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/billing/return"
+                element={
+                  <ProtectedRoute>
+                    <BillingReturn />
                   </ProtectedRoute>
                 }
               />
