@@ -11,9 +11,10 @@ const corsHeaders = {
 const API_VERSION = "2026-10";
 
 const SHOPIFY_PLAN_TO_LOCAL_PLAN = {
-  Basic: "basic",
-  Grow: "grow",
-  Advanced: "advanced",
+  free: "free",
+  basic: "basic",
+  grow: "grow",
+  advanced: "advanced",
 } as const;
 
 type LocalPlanKey = "free" | "basic" | "grow" | "advanced";
@@ -21,6 +22,9 @@ type LocalPlanKey = "free" | "basic" | "grow" | "advanced";
 const supabaseUrl = Deno.env.get("SUPABASE_URL");
 const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const partnerId = Deno.env.get("SHOPIFY_PARTNER_ID");
+const partnerToken = Deno.env.get("SHOPIFY_PARTNER_API_TOKEN");
+const shopifyClientId = Deno.env.get("SHOPIFY_CLIENT_ID");
 
 const adminClient =
   supabaseUrl && serviceRoleKey
@@ -116,47 +120,8 @@ async function getOrganizationBillingStore(organizationId: string) {
   };
 }
 
-function mapSubscriptionToPlan(subscription: any): LocalPlanKey | null {
-  const name = subscription?.name;
-  if (name && SHOPIFY_PLAN_TO_LOCAL_PLAN[name as keyof typeof SHOPIFY_PLAN_TO_LOCAL_PLAN]) {
-    return SHOPIFY_PLAN_TO_LOCAL_PLAN[name as keyof typeof SHOPIFY_PLAN_TO_LOCAL_PLAN];
-  }
-
-  return null;
-}
-
-async function fetchShopifySubscription(shopDomain: string, adminToken: string) {
-  const query = `
-    query CurrentAppSubscription {
-      currentAppInstallation {
-        activeSubscriptions {
-          id
-          name
-          status
-          test
-          trialDays
-          createdAt
-          currentPeriodEnd
-          lineItems {
-            id
-            plan {
-              pricingDetails {
-                __typename
-                ... on AppRecurringPricing {
-                  interval
-                  price {
-                    amount
-                    currencyCode
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  `;
-
+async function fetchShopifyIds(shopDomain: string, adminToken: string) {
+  const query = "query BillingIdentity { shop { id myshopifyDomain } currentAppInstallation { app { id apiKey } } }";
   const response = await fetch(`https://${shopDomain}/admin/api/${API_VERSION}/graphql.json`, {
     method: "POST",
     headers: {
@@ -176,17 +141,37 @@ async function fetchShopifySubscription(shopDomain: string, adminToken: string) 
     throw new Error(`Shopify GraphQL errors: ${JSON.stringify(json.errors).substring(0, 500)}`);
   }
 
-  const subscriptions = json.data?.currentAppInstallation?.activeSubscriptions;
-  if (!Array.isArray(subscriptions)) {
-    throw new Error("Shopify response missing activeSubscriptions");
+  const shop = json.data?.shop;
+  const app = json.data?.currentAppInstallation?.app;
+  if (!shop?.id || !app?.id || !app?.apiKey ||
+      normalizeDomain(shop.myshopifyDomain) !== shopDomain ||
+      app.apiKey !== shopifyClientId) {
+    throw new Error("Shopify billing identity could not be verified");
   }
-
-  return subscriptions;
+  return { shopId: shop.id as string, appId: app.id as string };
 }
 
-function chooseSubscription(subscriptions: any[]) {
-  const active = subscriptions.filter((subscription) => subscription?.status === "ACTIVE");
-  return active[0] || null;
+async function fetchPartnerSubscription(appId: string, shopId: string) {
+  const query = `query ActiveSubscription($appId: ID!, $shopId: ID!) {
+    activeSubscription(appId: $appId, shopId: $shopId) {
+      app { id } shop { id myshopifyDomain }
+      legacySubscriptionId billingPeriod cancelAtEndOfCycle
+      currentBillingCycle { endTime }
+      items { handle price { __typename active } }
+    }
+  }`;
+  const response = await fetch(`https://partners.shopify.com/${encodeURIComponent(partnerId!)}/api/${API_VERSION}/graphql.json`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": partnerToken! },
+    body: JSON.stringify({ query, variables: { appId, shopId } }),
+  });
+  if (!response.ok) throw new Error(`Shopify Partner API HTTP ${response.status}`);
+  const json = await response.json();
+  if (json.errors?.length) throw new Error(`Shopify Partner API error: ${JSON.stringify(json.errors).substring(0, 500)}`);
+  if (!json.data || !("activeSubscription" in json.data)) {
+    throw new Error("Shopify Partner API response missing activeSubscription");
+  }
+  return json.data.activeSubscription;
 }
 
 async function upsertSubscription({
@@ -230,7 +215,7 @@ serve(async (req) => {
     return jsonResponse({ error: "Method not allowed" }, 405);
   }
 
-  if (!adminClient) {
+  if (!adminClient || !partnerId || !partnerToken || !shopifyClientId) {
     return jsonResponse({ error: "Server configuration error" }, 500);
   }
 
@@ -258,8 +243,8 @@ serve(async (req) => {
 
     const { store } = billingStoreResult;
     const adminToken = await currentShopifyToken(adminClient, store.domain, store.adminToken);
-    const subscriptions = await fetchShopifySubscription(store.domain, adminToken);
-    const subscription = chooseSubscription(subscriptions);
+    const { appId, shopId } = await fetchShopifyIds(store.domain, adminToken);
+    const subscription = await fetchPartnerSubscription(appId, shopId);
 
     if (!subscription) {
       const synced = await upsertSubscription({
@@ -279,24 +264,32 @@ serve(async (req) => {
       });
     }
 
-    const planKey = mapSubscriptionToPlan(subscription);
-    if (!planKey) {
+    if (subscription.app?.id !== appId || subscription.shop?.id !== shopId ||
+        normalizeDomain(subscription.shop?.myshopifyDomain) !== store.domain ||
+        !Array.isArray(subscription.items)) {
+      throw new Error("Shopify Partner API subscription identity is invalid");
+    }
+    const planItems = subscription.items.filter((item: { handle?: string }) =>
+      item?.handle && item.handle in SHOPIFY_PLAN_TO_LOCAL_PLAN
+    );
+    if (planItems.length !== 1) {
       return jsonResponse({ error: "unknown_shopify_plan" }, 422);
     }
+    const planKey = SHOPIFY_PLAN_TO_LOCAL_PLAN[planItems[0].handle as keyof typeof SHOPIFY_PLAN_TO_LOCAL_PLAN];
 
     const synced = await upsertSubscription({
       organizationId,
       storeId: store.id,
       shopDomain: store.domain,
       planKey,
-      status: String(subscription.status || "ACTIVE").toLowerCase(),
-      shopifySubscriptionId: subscription.id,
-      currentPeriodEnd: subscription.currentPeriodEnd || null,
+      status: "active",
+      shopifySubscriptionId: subscription.legacySubscriptionId || null,
+      currentPeriodEnd: subscription.currentBillingCycle?.endTime || null,
     });
 
     return jsonResponse({
       planKey,
-      status: String(subscription.status || "ACTIVE").toLowerCase(),
+      status: "active",
       lastVerifiedAt: synced?.last_verified_at || new Date().toISOString(),
     });
   } catch (error) {
