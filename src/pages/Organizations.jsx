@@ -154,7 +154,7 @@ export function Organizations() {
     }
   };
 
-  const handleUpgrade = async () => {
+  const handleChangePlan = async () => {
     if (!activeOrganizationId) return;
     setBilling((state) => ({ ...state, isStarting: true }));
     try {
@@ -170,7 +170,7 @@ export function Organizations() {
     } catch (error) {
       setBilling((state) => ({ ...state, isStarting: false }));
       toast({
-        title: 'Could not open Shopify pricing',
+        title: 'Could not open Shopify plans',
         description: error instanceof Error ? error.message : 'Please try again.',
         variant: 'destructive',
       });
@@ -414,9 +414,9 @@ export function Organizations() {
                     Verify
                   </Button>
                   {isAdmin && (
-                    <Button size="sm" onClick={handleUpgrade} disabled={billing.isStarting}>
+                    <Button size="sm" onClick={handleChangePlan} disabled={billing.isStarting}>
                       <ExternalLink className="h-4 w-4 mr-2" />
-                      {billing.isStarting ? 'Opening...' : 'Upgrade'}
+                      {billing.isStarting ? 'Opening...' : 'Change plan'}
                     </Button>
                   )}
                 </div>
