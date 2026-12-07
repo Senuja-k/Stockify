@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { currentShopifyToken } from "../_shared/shopify-offline-token.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -10,7 +11,8 @@ const corsHeaders = {
 const supabaseUrl = Deno.env.get("SUPABASE_URL");
 const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-const shopifyAppHandle = Deno.env.get("SHOPIFY_APP_HANDLE");
+const shopifyClientId = Deno.env.get("SHOPIFY_CLIENT_ID");
+const API_VERSION = "2026-10";
 
 const adminClient =
   supabaseUrl && serviceRoleKey
@@ -96,8 +98,31 @@ async function getBillingStore(organizationId: string) {
   return {
     id: store.id as string,
     domain: normalizeDomain(store.domain),
-    hasAdminToken: Boolean(store.admin_token),
+    adminToken: store.admin_token as string,
   };
+}
+
+async function getShopifyAppHandle(shopDomain: string, storedToken: string) {
+  const adminToken = await currentShopifyToken(adminClient!, shopDomain, storedToken);
+  const response = await fetch(`https://${shopDomain}/admin/api/${API_VERSION}/graphql.json`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Shopify-Access-Token": adminToken,
+    },
+    body: JSON.stringify({
+      query: "query BillingAppIdentity { shop { myshopifyDomain } currentAppInstallation { app { apiKey handle } } }",
+    }),
+  });
+  if (!response.ok) throw new Error(`Shopify Admin API HTTP ${response.status}`);
+  const json = await response.json();
+  if (json.errors?.length) throw new Error("Shopify could not verify the app billing handle");
+  const app = json.data?.currentAppInstallation?.app;
+  if (normalizeDomain(json.data?.shop?.myshopifyDomain) !== shopDomain ||
+      app?.apiKey !== shopifyClientId || !app?.handle) {
+    throw new Error("Shopify app or billing store identity did not match");
+  }
+  return app.handle as string;
 }
 
 serve(async (req) => {
@@ -109,7 +134,7 @@ serve(async (req) => {
     return jsonResponse({ error: "Method not allowed" }, 405);
   }
 
-  if (!adminClient || !shopifyAppHandle) {
+  if (!adminClient || !shopifyClientId) {
     return jsonResponse({ error: "Server billing configuration is missing" }, 500);
   }
 
@@ -131,7 +156,7 @@ serve(async (req) => {
     }
 
     const billingStore = await getBillingStore(organizationId);
-    if (!billingStore?.domain || !billingStore.hasAdminToken) {
+    if (!billingStore?.domain || !billingStore.adminToken) {
       return jsonResponse({ error: "No billing store with Shopify Admin access was found" }, 400);
     }
 
@@ -140,7 +165,8 @@ serve(async (req) => {
       return jsonResponse({ error: "Could not resolve Shopify store handle" }, 400);
     }
 
-    const pricingUrl = `https://admin.shopify.com/store/${encodeURIComponent(storeHandle)}/charges/${encodeURIComponent(shopifyAppHandle)}/pricing_plans`;
+    const appHandle = await getShopifyAppHandle(billingStore.domain, billingStore.adminToken);
+    const pricingUrl = `https://admin.shopify.com/store/${encodeURIComponent(storeHandle)}/charges/${encodeURIComponent(appHandle)}/pricing_plans`;
 
     return jsonResponse({
       pricingUrl,
