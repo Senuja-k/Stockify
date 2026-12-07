@@ -1,4 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
+import { currentShopifyToken } from "../_shared/shopify-offline-token.ts"
+
+const adminClient = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -53,9 +57,10 @@ serve(async (req) => {
     console.log('[shopify-admin-api] Requesting:', adminUrl)
 
     // Headers for the Shopify Admin API request
+    const serverToken = await currentShopifyToken(adminClient, shop, accessToken)
     const shopifyHeaders = {
       'Content-Type': 'application/json',
-      'X-Shopify-Access-Token': accessToken,
+      'X-Shopify-Access-Token': serverToken,
     }
 
     // Make the Admin API request

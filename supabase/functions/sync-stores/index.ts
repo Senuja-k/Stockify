@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { currentShopifyToken } from "../_shared/shopify-offline-token.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,7 +14,7 @@ const adminClient = supabaseUrl && serviceRoleKey
   ? createClient(supabaseUrl, serviceRoleKey)
   : null;
 
-function normalizeDomain(domain) {
+function normalizeDomain(domain: string) {
   if (!domain) return '';
   return String(domain).trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
 }
@@ -98,7 +99,7 @@ async function fetchAllProductsForStore(domain: string, adminToken: string, curr
     }
   `;
   while (hasNext) {
-    const variables = { first: 250 };
+    const variables: { first: number; after?: string } = { first: 250 };
     if (cursor) variables.after = cursor;
 
     const resp = await fetch(url, {
@@ -121,7 +122,7 @@ async function fetchAllProductsForStore(domain: string, adminToken: string, curr
     const products = json.data.products;
     for (const edge of products.edges) {
       const node = edge.node;
-      const variants = (node.variants?.edges || []).map((v) => v.node || {});
+      const variants = (node.variants?.edges || []).map((v: any) => v.node || {});
       if (variants.length === 0) {
         allProducts.push({ product: node, variant: null });
       } else {
@@ -364,7 +365,7 @@ serve(async (req) => {
     for (const store of stores) {
       try {
         const domain = normalizeDomain(store.domain);
-        const adminToken = store.admin_token;
+        const adminToken = await currentShopifyToken(adminClient, domain, store.admin_token);
         if (!adminToken) {
           results.push({ storeId: store.id, ok: false, error: 'no_admin_token' });
           continue;
@@ -393,7 +394,7 @@ serve(async (req) => {
         }
 
         // Update sync status
-        const syncStatusRow = {
+        const syncStatusRow: { store_id: string; last_synced_at: string; organization_id: string | null; user_id?: string } = {
           store_id: store.id,
           last_synced_at: new Date().toISOString(),
           organization_id: organizationId,

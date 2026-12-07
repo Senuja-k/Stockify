@@ -19,6 +19,8 @@ import ShopifyCallback from "./pages/ShopifyCallback";
 import { Organizations } from "./pages/Organizations";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import { BillingReturn } from "./pages/BillingReturn";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import { ensureValidSession, startSessionKeepAlive } from "./lib/supabase";
 
 const queryClient = new QueryClient();
@@ -76,6 +78,8 @@ const App = () => {
             <SessionRefreshHandler />
             <Routes>
               <Route path="/login" element={<Login />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/auth/shopify/callback" element={<ShopifyCallback />} />
               <Route
                 path="/"

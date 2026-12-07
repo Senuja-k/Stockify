@@ -1,5 +1,8 @@
+// @ts-nocheck
+// OAuth exchange for expiring Shopify offline tokens.
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
+import { currentShopifyToken } from "../_shared/shopify-offline-token.ts"
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -129,7 +132,7 @@ serve(async (req) => {
     const tokenUrl = `https://${shop}/admin/oauth/access_token`
     console.log('[exchange-shopify-code] Requesting token from:', tokenUrl)
 
-    const tokenBody = `client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(clientSecret)}&code=${encodeURIComponent(code)}&redirect_uri=${encodeURIComponent(redirectUri)}`
+    const tokenBody = `client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(clientSecret)}&code=${encodeURIComponent(code)}&redirect_uri=${encodeURIComponent(redirectUri)}&expiring=1`
     console.log('[exchange-shopify-code] Request body prepared')
 
     const tokenResponse = await fetch(tokenUrl, {
@@ -179,6 +182,18 @@ serve(async (req) => {
     }
 
     if (tokenData.access_token) {
+      if (!tokenData.refresh_token || !tokenData.expires_in || !tokenData.refresh_token_expires_in) {
+        throw new Error('Shopify did not return an expiring offline token pair')
+      }
+      const now = Date.now()
+      const { error: credentialError } = await adminClient.from('shopify_offline_credentials').upsert({
+        shop_domain: shop,
+        access_token: tokenData.access_token,
+        refresh_token: tokenData.refresh_token,
+        access_expires_at: new Date(now + tokenData.expires_in * 1000).toISOString(),
+        refresh_expires_at: new Date(now + tokenData.refresh_token_expires_in * 1000).toISOString(),
+      }, { onConflict: 'shop_domain' })
+      if (credentialError) throw credentialError
       await cacheExchange(codeHash, shop, tokenData.access_token)
     }
 

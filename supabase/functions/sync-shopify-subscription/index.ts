@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { currentShopifyToken } from "../_shared/shopify-offline-token.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -256,7 +257,8 @@ serve(async (req) => {
     }
 
     const { store } = billingStoreResult;
-    const subscriptions = await fetchShopifySubscription(store.domain, store.adminToken);
+    const adminToken = await currentShopifyToken(adminClient, store.domain, store.adminToken);
+    const subscriptions = await fetchShopifySubscription(store.domain, adminToken);
     const subscription = chooseSubscription(subscriptions);
 
     if (!subscription) {

@@ -208,6 +208,11 @@ export default function Login() {
                     disabled={isLoading}
                     required
                   />
+                  <div className="text-right">
+                    <Link to="/forgot-password" className="text-sm font-medium text-blue-600 hover:underline">
+                      Forgot password?
+                    </Link>
+                  </div>
                 </div>
                 <Button
                   type="submit"
