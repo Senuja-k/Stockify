@@ -17,6 +17,7 @@ import { toast } from '@/hooks/use-toast';
 import { Users, Plus, Trash2, Shield, User, AlertTriangle, CreditCard, ExternalLink, RefreshCw } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { getPlanLimits } from '@/lib/planLimits';
+import { refreshShopifyPlan } from '@/lib/billingSync';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -53,6 +54,7 @@ export function Organizations() {
   const [isAddingMember, setIsAddingMember] = useState(false);
   const [isDeletingOrg, setIsDeletingOrg] = useState(false);
   const [billing, setBilling] = useState({ isLoading: false, isStarting: false, planKey: 'free', status: 'inactive', lastVerifiedAt: null });
+  const [billingSyncError, setBillingSyncError] = useState(false);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -121,20 +123,29 @@ export function Organizations() {
   };
 
   useEffect(() => {
-    loadBilling();
+    let cancelled = false;
+    const reconcileBilling = async () => {
+      if (!activeOrganizationId || !user?.id) return;
+      try {
+        await refreshShopifyPlan(activeOrganizationId, user.id);
+        if (!cancelled) setBillingSyncError(false);
+      } catch (error) {
+        console.warn('[Organizations] Shopify billing refresh failed:', error);
+        if (!cancelled) setBillingSyncError(true);
+      } finally {
+        if (!cancelled) await loadBilling();
+      }
+    };
+    reconcileBilling();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeOrganizationId]);
+  }, [activeOrganizationId, user?.id]);
 
   const handleSyncBilling = async () => {
     if (!activeOrganizationId) return;
     setBilling((state) => ({ ...state, isLoading: true }));
     try {
-      const { data, error } = await supabase.functions.invoke('sync-shopify-subscription', {
-        body: { organizationId: activeOrganizationId },
-      });
-
-      if (error) throw error;
-      if (data?.error) throw new Error(data.message || data.error);
+      const data = await refreshShopifyPlan(activeOrganizationId, user?.id);
 
       setBilling((state) => ({
         ...state,
@@ -143,9 +154,11 @@ export function Organizations() {
         lastVerifiedAt: data?.lastVerifiedAt || new Date().toISOString(),
         isLoading: false,
       }));
+      setBillingSyncError(false);
       toast({ title: 'Billing verified', description: 'Your organization plan has been refreshed.' });
     } catch (error) {
       setBilling((state) => ({ ...state, isLoading: false }));
+      setBillingSyncError(true);
       toast({
         title: 'Billing verification failed',
         description: error instanceof Error ? error.message : 'Your existing access was preserved.',
@@ -407,6 +420,9 @@ export function Organizations() {
                   <p className="text-xs text-muted-foreground">
                     Last verified: {billing.lastVerifiedAt ? new Date(billing.lastVerifiedAt).toLocaleString() : 'Never'}
                   </p>
+                  {billingSyncError && <p className="text-xs text-amber-700">
+                    Shopify verification failed. Existing access is preserved. Select Verify to retry.
+                  </p>}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button variant="outline" size="sm" onClick={handleSyncBilling} disabled={billing.isLoading}>

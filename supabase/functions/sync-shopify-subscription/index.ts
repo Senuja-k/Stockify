@@ -65,7 +65,7 @@ async function getAuthenticatedUser(req: Request) {
   return data.user || null;
 }
 
-async function requireOrgAdmin(organizationId: string, userId: string) {
+async function requireOrgMember(organizationId: string, userId: string) {
   const { data, error } = await adminClient!
     .from("organization_members")
     .select("role")
@@ -74,7 +74,7 @@ async function requireOrgAdmin(organizationId: string, userId: string) {
     .maybeSingle();
 
   if (error) throw error;
-  return data?.role === "admin";
+  return data?.role === "admin" || data?.role === "member";
 }
 
 async function getOrganizationBillingStore(organizationId: string) {
@@ -232,9 +232,9 @@ serve(async (req) => {
       return jsonResponse({ error: "organizationId is required" }, 400);
     }
 
-    const isAdmin = await requireOrgAdmin(organizationId, user.id);
-    if (!isAdmin) {
-      return jsonResponse({ error: "Only organization admins can sync billing" }, 403);
+    const isMember = await requireOrgMember(organizationId, user.id);
+    if (!isMember) {
+      return jsonResponse({ error: "Only organization members can sync billing" }, 403);
     }
 
     const billingStoreResult = await getOrganizationBillingStore(organizationId);
