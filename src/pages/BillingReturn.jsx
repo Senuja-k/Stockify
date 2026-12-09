@@ -51,7 +51,7 @@ export function BillingReturn() {
         setMessage(
           data?.planKey && data.planKey !== 'free'
             ? `Your ${data.planKey} plan is active.`
-            : 'No active paid subscription was found. Your organization is on the Free plan.'
+            : 'No active paid subscription was found. Select a plan to use paid features.'
         );
       } catch (error) {
         if (cancelled) return;

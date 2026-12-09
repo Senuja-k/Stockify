@@ -12,12 +12,13 @@ const API_VERSION = "2026-10";
 
 const SHOPIFY_PLAN_TO_LOCAL_PLAN = {
   free: "free",
+  starter: "starter",
   basic: "basic",
   grow: "grow",
   advanced: "advanced",
 } as const;
 
-type LocalPlanKey = "free" | "basic" | "grow" | "advanced";
+type LocalPlanKey = "free" | "starter" | "basic" | "grow" | "advanced";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL");
 const anonKey = Deno.env.get("SUPABASE_ANON_KEY");

@@ -1,7 +1,18 @@
 export const PLAN_LIMITS = {
   free: {
-    name: 'Free',
-    priceLabel: 'Free',
+    name: 'No plan',
+    priceLabel: 'Select a plan',
+    maxOrganizations: 1,
+    maxUsersPerOrganization: 1,
+    maxStoresPerOrganization: 1,
+    maxCustomReportsPerOrganization: 0,
+    maxAnalyticsWidgetsPerOrganization: 0,
+    maxCustomColumnsPerOrganization: 0,
+    allStoresReports: false,
+  },
+  starter: {
+    name: 'Starter',
+    priceLabel: '$4 / month',
     maxOrganizations: 1,
     maxUsersPerOrganization: 1,
     maxStoresPerOrganization: 1,

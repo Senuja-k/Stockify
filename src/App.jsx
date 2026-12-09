@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { PaidPlanRoute } from "@/components/PaidPlanRoute";
 import { useAuth } from "@/stores/authStore.jsx";
 import { useEffect, useRef } from "react";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -85,7 +86,7 @@ const App = () => {
                 path="/"
                 element={
                   <ProtectedRoute>
-                    <Index />
+                    <PaidPlanRoute><Index /></PaidPlanRoute>
                   </ProtectedRoute>
                 }
               />
@@ -93,7 +94,7 @@ const App = () => {
                 path="/dashboard"
                 element={
                   <ProtectedRoute>
-                    <Index />
+                    <PaidPlanRoute><Index /></PaidPlanRoute>
                   </ProtectedRoute>
                 }
               />
@@ -101,7 +102,7 @@ const App = () => {
                 path="/custom-reports"
                 element={
                   <ProtectedRoute>
-                    <CustomReports />
+                    <PaidPlanRoute><CustomReports /></PaidPlanRoute>
                   </ProtectedRoute>
                 }
               />
@@ -125,7 +126,7 @@ const App = () => {
                 path="/custom-reports/edit/:reportId"
                 element={
                   <ProtectedRoute>
-                    <EditReport />
+                    <PaidPlanRoute><EditReport /></PaidPlanRoute>
                   </ProtectedRoute>
                 }
               />
@@ -133,7 +134,7 @@ const App = () => {
                 path="/diagnostics/reports"
                 element={
                   <ProtectedRoute>
-                    <ReportDiagnostics />
+                    <PaidPlanRoute><ReportDiagnostics /></PaidPlanRoute>
                   </ProtectedRoute>
                 }
               />
@@ -141,7 +142,7 @@ const App = () => {
                 path="/diagnostics/counts"
                 element={
                   <ProtectedRoute>
-                    <ProductCountDiagnostics />
+                    <PaidPlanRoute><ProductCountDiagnostics /></PaidPlanRoute>
                   </ProtectedRoute>
                 }
               />
